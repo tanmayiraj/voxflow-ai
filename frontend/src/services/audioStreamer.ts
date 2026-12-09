@@ -1,5 +1,18 @@
-import { getWebSocketBaseUrl } from "./api";
+import { API_BASE_URL } from "./api";
 import type { LanguageMode, WsServerMessage } from "../types/transcript";
+
+function resolveWebSocketBaseUrl(rawWsUrl: string | undefined): string {
+  const trimmed = (rawWsUrl ?? "").trim().replace(/^["']|["']$/g, "");
+  const source = trimmed || API_BASE_URL;
+  return source
+    .replace(/^https:\/\//i, "wss://")
+    .replace(/^http:\/\//i, "ws://")
+    .replace(/\/+$/, "");
+}
+
+const WS_BASE_URL = resolveWebSocketBaseUrl(
+  import.meta.env.VITE_WS_URL as string | undefined
+);
 
 export type StreamConnectionState =
   | "idle"
@@ -149,7 +162,7 @@ export class LiveAudioStreamer {
         params.set("transcript_id", options.transcriptId);
       }
 
-      const wsUrl = `${getWebSocketBaseUrl()}/ws/transcribe?${params.toString()}`;
+      const wsUrl = `${WS_BASE_URL}/ws/transcribe?${params.toString()}`;
       const ws = new WebSocket(wsUrl);
       ws.binaryType = "arraybuffer";
       this.ws = ws;

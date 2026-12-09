@@ -6,17 +6,23 @@ import type {
   TranscriptUpdatePayload,
 } from "../types/transcript";
 
-const rawApiUrl = (import.meta.env.VITE_API_URL as string | undefined) ?? "http://localhost:8000";
-export const API_BASE_URL = rawApiUrl.replace(/\/+$/, "");
-
-const rawWsUrl = (import.meta.env.VITE_WS_URL as string | undefined) ?? "";
-
-export function getWebSocketBaseUrl(): string {
-  if (rawWsUrl.trim()) {
-    return rawWsUrl.trim().replace(/\/+$/, "");
+function resolveApiBaseUrl(rawUrl: string | undefined): string {
+  const trimmed = (rawUrl ?? "").trim().replace(/^["']|["']$/g, "");
+  if (!trimmed) {
+    return "http://localhost:8000";
   }
-  return API_BASE_URL.replace(/^http:/i, "ws:").replace(/^https:/i, "wss:");
+
+  // Ensure REST calls always use HTTP/HTTPS even if a WebSocket scheme was misconfigured.
+  const httpNormalized = trimmed
+    .replace(/^wss:\/\//i, "https://")
+    .replace(/^ws:\/\//i, "http://");
+
+  return httpNormalized.replace(/\/+$/, "");
 }
+
+export const API_BASE_URL = resolveApiBaseUrl(
+  import.meta.env.VITE_API_URL as string | undefined
+);
 
 export class ApiError extends Error {
   status: number;
@@ -40,7 +46,9 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   if (!response.ok) {
     let detail = `Request failed (${response.status})`;
     try {
-      const body = (await response.json()) as { detail?: string | Array<{ msg?: string }> };
+      const body = (await response.json()) as {
+        detail?: string | Array<{ msg?: string }>;
+      };
       if (typeof body.detail === "string") {
         detail = body.detail;
       } else if (Array.isArray(body.detail) && body.detail[0]?.msg) {
@@ -61,8 +69,11 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
 
 export async function fetchHealth(): Promise<HealthResponse> {
   const response = await fetch(`${API_BASE_URL}/health`);
-  const body = (await response.json()) as HealthResponse;
-  return body;
+  const contentType = response.headers.get("content-type") ?? "";
+  if (!contentType.includes("application/json")) {
+    throw new ApiError(`Health check failed (${response.status})`, response.status);
+  }
+  return (await response.json()) as HealthResponse;
 }
 
 export async function listTranscripts(
@@ -77,14 +88,20 @@ export async function listTranscripts(
   if (query.trim()) {
     params.set("q", query.trim());
   }
-  return requestJson<TranscriptListResponse>(`/api/transcripts?${params.toString()}`);
+  return requestJson<TranscriptListResponse>(
+    `/api/transcripts?${params.toString()}`
+  );
 }
 
 export async function getTranscript(id: string): Promise<Transcript> {
-  return requestJson<Transcript>(`/api/transcripts/${encodeURIComponent(id)}`);
+  return requestJson<Transcript>(
+    `/api/transcripts/${encodeURIComponent(id)}`
+  );
 }
 
-export async function createTranscript(payload: TranscriptCreatePayload): Promise<Transcript> {
+export async function createTranscript(
+  payload: TranscriptCreatePayload
+): Promise<Transcript> {
   return requestJson<Transcript>("/api/transcripts", {
     method: "POST",
     body: JSON.stringify(payload),
@@ -95,10 +112,13 @@ export async function updateTranscript(
   id: string,
   payload: TranscriptUpdatePayload
 ): Promise<Transcript> {
-  return requestJson<Transcript>(`/api/transcripts/${encodeURIComponent(id)}`, {
-    method: "PATCH",
-    body: JSON.stringify(payload),
-  });
+  return requestJson<Transcript>(
+    `/api/transcripts/${encodeURIComponent(id)}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }
+  );
 }
 
 export async function deleteTranscript(id: string): Promise<void> {
